@@ -1000,8 +1000,23 @@ void HeatPumpProfile::restore_setpoints() {
     if (!hp_.restore_setpoints_) {
         return;
     }
+    // 'SPNT': keeps this slot apart from the climate's own restore-state preference.
+    static constexpr uint32_t SETPOINT_PREF_VERSION = 0x53504E54UL;
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 2, 0)
+    // 2026.2+ : make_entity_preference<T>() (get_object_id_hash() is deprecated since 2026.12).
+    // make_entity_preference() folds device_id into the key; the legacy key below never did.
+    // XORing device_id into the version cancels it out, so a band already saved in flash is
+    // still found (and, from ESPHome 2026.12, migrated by the core) even for a climate that
+    // sits on a sub-device. No-op on the main device, where device_id is 0.
+    uint32_t setpoint_pref_version = SETPOINT_PREF_VERSION;
+#ifdef USE_DEVICES
+    setpoint_pref_version ^= hp_.get_device_id();
+#endif
+    this->setpoint_pref_ = hp_.make_entity_preference<SetpointState>(setpoint_pref_version);
+#else
     this->setpoint_pref_ = global_preferences->make_preference<SetpointState>(
-        hp_.get_object_id_hash() ^ 0x53504E54UL);  // XOR 'SPNT'
+        hp_.get_object_id_hash() ^ SETPOINT_PREF_VERSION);
+#endif
     this->setpoint_pref_ready_ = true;
 
     SetpointState s{};
