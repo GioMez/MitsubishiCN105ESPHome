@@ -157,6 +157,7 @@ void CN105Climate::set_functions_get_button(FunctionsButton* Button) {
         }
 
         // Request function settings from the heat pump.
+        this->functions_reads_.user_request(this->scheduler_);
         this->isGetFunctions_ = true;
 
         // The response is handled in heatpumpFunctions.cpp
@@ -175,14 +176,23 @@ void CN105Climate::set_functions_set_button(FunctionsButton* Button) {
         }
 
         ESP_LOGI(LOG_CYCLE_TAG, "Setting code %i to value %i", this->functions_code_, this->functions_value_);
-        this->functions.setValue(this->functions_code_, this->functions_value_);
+        if (!this->functions.setValue(this->functions_code_, this->functions_value_)) {
+            // out of range, or a code this unit's table does not hold: it could never be written, so do
+            // not start a write for it
+            ESP_LOGW(LOG_CYCLE_TAG, "Invalid function code %i or value %i (or the unit does not have that code)", this->functions_code_, this->functions_value_);
+            if (this->Functions_sensor_ != nullptr) {
+                this->Functions_sensor_->publish_state("Invalid function code or value.");
+            }
+            return;
+        }
+        this->functions_edits_.add(this->functions_code_, this->functions_value_);
 
         if (this->Functions_sensor_ != nullptr) {
             this->Functions_sensor_->publish_state("Operation pending, please wait.");
         }
 
         // Now send the codes.
-        this->isSetFunctions_ = true;
+        this->requestFunctionsWrite();
 
         });
 }
@@ -308,10 +318,21 @@ void CN105Climate::add_hardware_setting(HardwareSettingSelect* setting) {
 
         // Optimistic update done in component
 
+        // A code this unit's table does not hold can never be written. Once the table has been read it
+        // tells: refuse it now rather than run a write that is bound to fail. Before the first read the
+        // write sequence refreshes the table first, and decides then. The select keeps its current state
+        // (control() publishes nothing).
+        if (this->functions.isValid() && !this->functions.setValue(setting->get_code(), int_value)) {
+            ESP_LOGW(LOG_FUNCTIONS_TAG, "Hardware setting code %d -> %d ignored: the unit does not have that code",
+                     setting->get_code(), int_value);
+            return;
+        }
+
         // Update internal structure
         this->functions.setValue(setting->get_code(), int_value);
+        this->functions_edits_.add(setting->get_code(), int_value);
 
         // Trigger write to device
-        this->isSetFunctions_ = true;
+        this->requestFunctionsWrite();
         });
 }
